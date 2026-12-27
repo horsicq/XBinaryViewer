@@ -21,7 +21,7 @@
 #ifndef _GLOBAL_H
 #define _GLOBAL_H
 
-#include <QString>
+#include <QCoreApplication>
 
 #define X_APPLICATIONDISPLAYNAME "XBinaryViewer"
 #define X_APPLICATIONNAME "xbinaryviewer"
@@ -30,5 +30,13 @@
 #define X_ORGANIZATIONDOMAIN "ntinfo.biz"
 #define X_OPTIONSFILE "xbinaryviewer.ini"
 #define X_SHORTCUTSFILE "shortcuts.ini"
+
+inline void configureApplicationIdentity()
+{
+    QCoreApplication::setOrganizationName(X_ORGANIZATIONNAME);
+    QCoreApplication::setOrganizationDomain(X_ORGANIZATIONDOMAIN);
+    QCoreApplication::setApplicationName(X_APPLICATIONNAME);
+    QCoreApplication::setApplicationVersion(X_APPLICATIONVERSION);
+}
 
 #endif  // _GLOBAL_H

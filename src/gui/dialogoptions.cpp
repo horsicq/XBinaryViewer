@@ -20,40 +20,48 @@
  */
 #include "dialogoptions.h"
 
+#include "../global.h"
+#include "searchsignaturesoptionswidget.h"
+#include "xscanengineoptionswidget.h"
+#include "xdisasmviewoptionswidget.h"
+#include "xhexviewoptionswidget.h"
+#include "xinfodboptionswidget.h"
+#include "xonlinetoolsoptionswidget.h"
 #include "ui_dialogoptions.h"
+
+namespace {
+template <typename Page>
+void addOptionsPage(XOptionsWidget *pWidget, XOptions *pOptions, const QString &sTitle, XOptions::ICONTYPE icon)
+{
+    Page *pPage = new Page(pWidget);
+    pWidget->addPage(pPage, sTitle, icon);
+    pPage->setOptions(pOptions);
+}
+}  // namespace
+
+void DialogOptions::setDefaultValues(XOptions *pOptions)
+{
+    XScanEngineOptionsWidget::setDefaultValues(pOptions);
+    SearchSignaturesOptionsWidget::setDefaultValues(pOptions);
+    XHexViewOptionsWidget::setDefaultValues(pOptions);
+    XDisasmViewOptionsWidget::setDefaultValues(pOptions);
+    XOnlineToolsOptionsWidget::setDefaultValues(pOptions);
+    XInfoDBOptionsWidget::setDefaultValues(pOptions);
+}
 
 DialogOptions::DialogOptions(QWidget *pParent, XOptions *pOptions, XOptions::GROUPID groupId) : XShortcutsDialog(pParent), ui(new Ui::DialogOptions)
 {
     ui->setupUi(this);
 
-    g_pScanEngineOptionsWidget = new XScanEngineOptionsWidget(this);
-    g_pSearchSignaturesOptionsWidget = new SearchSignaturesOptionsWidget(this);
-    g_pXHexViewOptionsWidget = new XHexViewOptionsWidget(this);
-    g_pXDisasmViewOptionsWidget = new XDisasmViewOptionsWidget(this);
-    g_pXOnlineToolsOptionsWidget = new XOnlineToolsOptionsWidget(this);
-    g_pXInfoDBOptionsWidget = new XInfoDBOptionsWidget(this);
-
-    ui->widgetOptions->setOptions(pOptions, X_APPLICATIONDISPLAYNAME);
-
-    ui->widgetOptions->addPage(g_pScanEngineOptionsWidget, tr("Scan"), XOptions::ICONTYPE_SCAN);
-    g_pScanEngineOptionsWidget->setOptions(pOptions);
-
-    ui->widgetOptions->addPage(g_pSearchSignaturesOptionsWidget, tr("Signatures"), XOptions::ICONTYPE_SIGNATURE);
-    g_pSearchSignaturesOptionsWidget->setOptions(pOptions);
-
-    ui->widgetOptions->addPage(g_pXHexViewOptionsWidget, tr("Hex"), XOptions::ICONTYPE_HEX);
-    g_pXHexViewOptionsWidget->setOptions(pOptions);
-
-    ui->widgetOptions->addPage(g_pXDisasmViewOptionsWidget, tr("Disasm"), XOptions::ICONTYPE_DISASM);
-    g_pXDisasmViewOptionsWidget->setOptions(pOptions);
-
-    ui->widgetOptions->addPage(g_pXOnlineToolsOptionsWidget, tr("Online tools"), XOptions::ICONTYPE_TOOL);
-    g_pXOnlineToolsOptionsWidget->setOptions(pOptions);
-
-    ui->widgetOptions->addPage(g_pXInfoDBOptionsWidget, tr("Info"), XOptions::ICONTYPE_INFO);
-    g_pXInfoDBOptionsWidget->setOptions(pOptions);
-
-    ui->widgetOptions->setCurrentPage(groupId);
+    XOptionsWidget *pWidget = ui->widgetOptions;
+    pWidget->setOptions(pOptions, X_APPLICATIONDISPLAYNAME);
+    addOptionsPage<XScanEngineOptionsWidget>(pWidget, pOptions, tr("Scan"), XOptions::ICONTYPE_SCAN);
+    addOptionsPage<SearchSignaturesOptionsWidget>(pWidget, pOptions, tr("Signatures"), XOptions::ICONTYPE_SIGNATURE);
+    addOptionsPage<XHexViewOptionsWidget>(pWidget, pOptions, tr("Hex"), XOptions::ICONTYPE_HEX);
+    addOptionsPage<XDisasmViewOptionsWidget>(pWidget, pOptions, tr("Disasm"), XOptions::ICONTYPE_DISASM);
+    addOptionsPage<XOnlineToolsOptionsWidget>(pWidget, pOptions, tr("Online tools"), XOptions::ICONTYPE_TOOL);
+    addOptionsPage<XInfoDBOptionsWidget>(pWidget, pOptions, tr("Info"), XOptions::ICONTYPE_INFO);
+    pWidget->setCurrentPage(groupId);
 }
 
 DialogOptions::~DialogOptions()

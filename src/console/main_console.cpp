@@ -19,11 +19,13 @@
  * SOFTWARE.
  */
 
-#include <QCoreApplication>
-#include <QCommandLineParser>
 #include <QCommandLineOption>
+#include <QCommandLineParser>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QTextStream>
+
+#include <memory>
 
 #include "../global.h"
 #include "xfmodel_header.h"
@@ -39,44 +41,122 @@ qint32 printError(const QString &sMessage)
     return 1;
 }
 
-QString modelToOutputString(const QAbstractItemModel *pModel, const QString &sFormat, const QString &sTitle)
+// The tree and structure models use different export enums. Only the tree
+// distinguishes "formatted" from the default, titled text output.
+struct OutputFormat {
+    XBinary::FORMATTYPE tree;
+    XFModel::EXPORT_FORMAT structure;
+};
+
+OutputFormat parseOutputFormat(const QString &sValue)
 {
-    QString sResult;
+    const QString sFormat = sValue.toLower();
 
-    if ((sFormat == "xml") || (sFormat == "json") || (sFormat == "csv") || (sFormat == "tsv")) {
-        XFModel::EXPORT_FORMAT exportFormat = XFModel::EXPORT_PLAINTEXT;
-
-        if (sFormat == "xml") {
-            exportFormat = XFModel::EXPORT_XML;
-        } else if (sFormat == "json") {
-            exportFormat = XFModel::EXPORT_JSON;
-        } else if (sFormat == "csv") {
-            exportFormat = XFModel::EXPORT_CSV;
-        } else if (sFormat == "tsv") {
-            exportFormat = XFModel::EXPORT_TSV;
-        }
-
-        sResult = XFModel::exportToString(pModel, exportFormat);
-    } else {
-        const XFModel *pXFModel = dynamic_cast<const XFModel *>(pModel);
-
-        if (pXFModel) {
-            sResult = pXFModel->modelToString(sTitle);
-        }
+    if (sFormat == "xml") {
+        return {XBinary::FORMATTYPE_XML, XFModel::EXPORT_XML};
+    }
+    if (sFormat == "json") {
+        return {XBinary::FORMATTYPE_JSON, XFModel::EXPORT_JSON};
+    }
+    if (sFormat == "csv") {
+        return {XBinary::FORMATTYPE_CSV, XFModel::EXPORT_CSV};
+    }
+    if (sFormat == "tsv") {
+        return {XBinary::FORMATTYPE_TSV, XFModel::EXPORT_TSV};
+    }
+    if (sFormat == "formatted") {
+        return {XBinary::FORMATTYPE_PLAINTEXT, XFModel::EXPORT_PLAINTEXT};
     }
 
-    return sResult;
+    return {XBinary::FORMATTYPE_TEXT, XFModel::EXPORT_PLAINTEXT};
+}
+
+QString renderStructure(XFModel &model, const XBinary::INDATA &inData, const XBinary::XFHEADER &header, XFModel::EXPORT_FORMAT format)
+{
+    model.setData(inData, header);
+
+    if (format == XFModel::EXPORT_PLAINTEXT) {
+        return model.modelToString(XFormats::getXFHeaderStructName(header));
+    }
+
+    return XFModel::exportToString(&model, format);
+}
+
+QString renderTree(const XBinary::INDATA &inData, XBinary &binary, XBinary::_MEMORY_MAP &memoryMap, XBinary::PDSTRUCT &pdStruct, XBinary::FORMATTYPE format)
+{
+    XBinary::XFSTRUCT root = {};
+    root.pMemoryMap = &memoryMap;
+    root.fileType = memoryMap.fileType;
+    root.nStructID = 0;
+    root.xLoc = XBinary::offsetToLoc(0);
+    root.xfType = XBinary::XFTYPE_HEADER;
+    root.bIsParent = true;
+    root.nCount = -1;
+
+    const QList<XBinary::XFHEADER> headers = binary.getXFHeaders(root, &pdStruct);
+    XFTreeModel model;
+    model.setData(inData, headers);
+
+    if (format == XBinary::FORMATTYPE_TEXT) {
+        return XFTreeModel::treeToString(&model, inData.sFileName);
+    }
+
+    return model.toString(format);
+}
+
+int processFile(const QString &sFileName, const OutputFormat &format, bool bHasStruct, const QString &sStruct)
+{
+    if (!QFileInfo::exists(sFileName)) {
+        return printError(QString("File not found: %1").arg(sFileName));
+    }
+
+    const XBinary::FT fileType = XFormats::getPrefFileType(sFileName, XBinary::FT_FLAG_FORMATS);
+    const XBinary::INDATA inData = XFormats::createINDATA(fileType, sFileName);
+    auto removeDevice = [&inData](QIODevice *pDevice) { XFormats::removeDevice(pDevice, inData); };
+    std::unique_ptr<QIODevice, decltype(removeDevice)> device(XFormats::createDevice(inData), removeDevice);
+
+    if (!device) {
+        return printError(QString("Cannot open file: %1").arg(sFileName));
+    }
+
+    std::unique_ptr<XBinary> binary(XFormats::createClass(fileType, device.get()));
+
+    if (!binary) {
+        return printError(QString("Cannot detect file format: %1").arg(sFileName));
+    }
+
+    XBinary::PDSTRUCT pdStruct = XBinary::createPdStruct();
+    XBinary::_MEMORY_MAP memoryMap = binary->getMemoryMap(XBinary::MAPMODE_UNKNOWN, &pdStruct);
+    QString sOutput;
+
+    if (bHasStruct) {
+        const XBinary::XFHEADER header = XFormats::getXFHeaderFromStructName(device.get(), sStruct, inData.bIsImage, inData.nModuleAddress, &pdStruct);
+
+        if (header.fileType == XBinary::FT_UNKNOWN) {
+            return printError(QString("Cannot resolve structure: %1").arg(sStruct));
+        }
+
+        if (header.xfType == XBinary::XFTYPE_TABLE) {
+            XFModel_table model;
+            model.setShowPresentation(true);
+            sOutput = renderStructure(model, inData, header, format.structure);
+        } else {
+            XFModel_header model;
+            sOutput = renderStructure(model, inData, header, format.structure);
+        }
+    } else {
+        sOutput = renderTree(inData, *binary, memoryMap, pdStruct, format.tree);
+    }
+
+    QTextStream(stdout) << sOutput << "\n";
+    return 0;
 }
 
 }  // namespace
 
 int main(int argc, char *argv[])
 {
-    QCoreApplication::setOrganizationName(X_ORGANIZATIONNAME);
-    QCoreApplication::setOrganizationDomain(X_ORGANIZATIONDOMAIN);
-    QCoreApplication::setApplicationName(X_APPLICATIONNAME);
-    QCoreApplication::setApplicationVersion(X_APPLICATIONVERSION);
-
+    configureApplicationIdentity();
     QCoreApplication app(argc, argv);
 
     QCommandLineParser parser;
@@ -104,101 +184,5 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    QString sFileName = listArgs.at(0);
-
-    if (!QFileInfo::exists(sFileName)) {
-        return printError(QString("File not found: %1").arg(sFileName));
-    }
-
-    XBinary::FT fileType = XFormats::getPrefFileType(sFileName, XBinary::FT_FLAG_FORMATS);
-
-    XFormats::INDATA inData = XFormats::createINDATA(fileType, sFileName);
-
-    QIODevice *pDevice = XFormats::createDevice(inData);
-
-    if (!pDevice) {
-        return printError(QString("Cannot open file: %1").arg(sFileName));
-    }
-
-    XBinary *pBinary = XFormats::createClass(fileType, pDevice);
-
-    if (!pBinary) {
-        XFormats::removeDevice(pDevice, inData);
-        return printError(QString("Cannot detect file format: %1").arg(sFileName));
-    }
-
-    XBinary::PDSTRUCT pdStruct = XBinary::createPdStruct();
-    XBinary::_MEMORY_MAP memoryMap = pBinary->getMemoryMap(XBinary::MAPMODE_UNKNOWN, &pdStruct);
-    QString sFormat = parser.value(formatOption).toLower();
-    QString sOutput;
-
-    if (parser.isSet(structOption)) {
-        QString sStruct = parser.value(structOption);
-        XBinary::XFHEADER xfHeader = XFormats::getXFHeaderFromStructName(pDevice, sStruct, inData.bIsImage, inData.nModuleAddress, &pdStruct);
-
-        if (xfHeader.fileType == XBinary::FT_UNKNOWN) {
-            delete pBinary;
-            XFormats::removeDevice(pDevice, inData);
-            return printError(QString("Cannot resolve structure: %1").arg(sStruct));
-        }
-
-        QString sTitle = XFormats::getXFHeaderStructName(xfHeader);
-
-        if (xfHeader.xfType == XBinary::XFTYPE_TABLE) {
-            XFModel_table model;
-            model.setShowPresentation(true);
-            model.setData(inData, xfHeader);
-            sOutput = modelToOutputString(&model, sFormat, sTitle);
-        } else {
-            XFModel_header model;
-            model.setData(inData, xfHeader);
-            sOutput = modelToOutputString(&model, sFormat, sTitle);
-        }
-
-        QTextStream(stdout) << sOutput << "\n";
-
-        delete pBinary;
-        XFormats::removeDevice(pDevice, inData);
-
-        return 0;
-    }
-
-    XBinary::XLOC xLoc = {};
-    xLoc.locType = XBinary::LT_OFFSET;
-    xLoc.nLocation = 0;
-
-    XBinary::XFSTRUCT xfStruct = {};
-    xfStruct.pMemoryMap = &memoryMap;
-    xfStruct.fileType = memoryMap.fileType;
-    xfStruct.nStructID = 0;
-    xfStruct.xLoc = xLoc;
-    xfStruct.xfType = XBinary::XFTYPE_HEADER;
-    xfStruct.bIsParent = true;
-    xfStruct.nCount = -1;
-
-    QList<XBinary::XFHEADER> listHeaders = pBinary->getXFHeaders(xfStruct, &pdStruct);
-
-    XFTreeModel treeModel;
-    treeModel.setData(inData, listHeaders);
-
-    if (sFormat == "xml") {
-        sOutput = treeModel.toXML();
-    } else if (sFormat == "json") {
-        sOutput = treeModel.toJSON();
-    } else if (sFormat == "csv") {
-        sOutput = treeModel.toCSV();
-    } else if (sFormat == "tsv") {
-        sOutput = treeModel.toTSV();
-    } else if (sFormat == "formatted") {
-        sOutput = treeModel.toFormattedString();
-    } else {
-        sOutput = XFTreeModel::treeToString(&treeModel, sFileName);
-    }
-
-    QTextStream(stdout) << sOutput << "\n";
-
-    delete pBinary;
-    XFormats::removeDevice(pDevice, inData);
-
-    return 0;
+    return processFile(listArgs.first(), parseOutputFormat(parser.value(formatOption)), parser.isSet(structOption), parser.value(structOption));
 }

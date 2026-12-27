@@ -21,75 +21,61 @@
 #ifndef GUIMAINWINDOW_H
 #define GUIMAINWINDOW_H
 
-#include <QCloseEvent>
-#include <QDragEnterEvent>
-#include <QFileDialog>
-#include <QLabel>
 #include <QMainWindow>
-#include <QMimeData>
-#include <QToolBar>
+#include <memory>
 
-#include "../global.h"
-#include "dialogabout.h"
-#include "dialogdemangle.h"
-#include "dialogoptions.h"
-#include "dialogshortcuts.h"
+#include "xbinary.h"
+#include "xoptions.h"
+#include "xshortcuts.h"
 
 namespace Ui {
 class GuiMainWindow;
 }
+
+class ViewerStatus;
 
 class GuiMainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
     explicit GuiMainWindow(QWidget *pParent = nullptr);
-    ~GuiMainWindow();
-
-private slots:
-    void createMenus();
-    void updateShortcuts();
-    void actionOpenSlot();
-    void actionCloseSlot();
-    void actionExitSlot();
-    void actionCopyPathSlot();
-    void actionDemangleSlot();
-    void actionShortcutsSlot();
-    void actionOptionsSlot();
-    void actionAboutSlot();
-    void adjustView();
-    void processFile(const QString &sFileName);
-    void closeCurrentFile();
-    void onViewerHeaderSelected(const XBinary::XFHEADER &xfHeader);
-    void onViewerFileTypeChanged(XBinary::FT fileType);
-    void errorMessageSlot(const QString &sText);
+    ~GuiMainWindow() override;
 
 protected:
     void closeEvent(QCloseEvent *pEvent) override;
     void dragEnterEvent(QDragEnterEvent *pEvent) override;
     void dragMoveEvent(QDragMoveEvent *pEvent) override;
     void dropEvent(QDropEvent *pEvent) override;
-    bool eventFilter(QObject *pObject, QEvent *pEvent) override;
+
+private slots:
+    // The smoke driver also invokes these two entry points by name.
+    void processFile(const QString &sFileName);
+    void closeCurrentFile();
 
 private:
-    void setFileLabelText(const QString &sText);
-    void updateFileLabelText();
+    void setupWelcomePage();
+    void createMenus();
+    void updateShortcuts();
+    void queueStartupFile();
+    void setCurrentFile(const QString &sFileName, XBinary::FT fileType = XBinary::FT_UNKNOWN);
+    void adjustView();
+    void actionOpenSlot();
+    void actionCopyPathSlot();
+    void actionDemangleSlot();
+    void actionShortcutsSlot();
+    void actionOptionsSlot();
+    void actionAboutSlot();
+    void errorMessageSlot(const QString &sText);
 
-    Ui::GuiMainWindow *ui;
+    std::unique_ptr<Ui::GuiMainWindow> ui;
     XOptions g_xOptions;
     XShortcuts g_xShortcuts;
     QAction *g_pActionOpen;
     QAction *g_pActionClose;
     QAction *g_pActionExit;
     QAction *g_pActionCopyPath;
-    QToolBar *g_pMainToolBar;
-    QLabel *g_pLabelFile;
-    QLabel *g_pLabelSize;
-    QLabel *g_pLabelType;
-    QLabel *g_pLabelStructure;
-    QString g_sCurrentFilePath;
-    QString g_sFileLabelText;  // full (unelided) status-bar text; the label shows an elided copy
-    bool g_bSplitterRestored;
+    ViewerStatus *g_pStatus;
+    bool g_bSplitterRestored = false;
 };
 
 #endif  // GUIMAINWINDOW_H

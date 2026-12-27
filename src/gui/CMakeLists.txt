@@ -50,6 +50,10 @@ set(PROJECT_SOURCES
         dialogoptions.h
         dialogoptions.ui
         main_gui.cpp
+        viewersettings.cpp
+        viewersettings.h
+        viewerstatus.cpp
+        viewerstatus.h
         guimainwindow.cpp
         guimainwindow.h
         guimainwindow.ui
@@ -96,7 +100,9 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel"
 endif()
 
 if(XBV_SMOKE_TEST)
-    target_compile_definitions(XBinaryViewer PRIVATE XBV_SMOKE_TEST)
+    # Only the entry point uses this switch. Keep shared objects reusable
+    # when toggling the driver in an existing build.
+    set_property(SOURCE main_gui.cpp APPEND PROPERTY COMPILE_DEFINITIONS XBV_SMOKE_TEST)
     if(WIN32)
         # symbolised crash stacks in the smoke report
         target_link_libraries(XBinaryViewer PRIVATE dbghelp)

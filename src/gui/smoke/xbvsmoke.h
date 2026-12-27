@@ -64,7 +64,6 @@ class QWidget;
 class XFWidgetAdvanced;
 
 class XBVSmoke : public QObject {
-    Q_OBJECT
 
 public:
     struct OPTIONS {
@@ -82,7 +81,7 @@ public:
     };
 
     explicit XBVSmoke(GuiMainWindow *pMainWindow, const OPTIONS &options, QObject *pParent = nullptr);
-    ~XBVSmoke();
+    ~XBVSmoke() override;
 
     // Reads XBV_SMOKE (report directory; presence enables the mode),
     // XBV_SMOKE_FILES (';'-separated sample list) or XBV_SMOKE_LIST (a text
@@ -98,10 +97,9 @@ public:
 protected:
     bool eventFilter(QObject *pObject, QEvent *pEvent) override;
 
-private slots:
+private:
     void onSentinel();
 
-private:
     // reporting
     void record(const QString &sKind, QJsonObject object);
     void fail(const QString &sWhat, const QString &sDetail = QString());

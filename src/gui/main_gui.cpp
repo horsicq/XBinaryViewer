@@ -19,52 +19,75 @@
  * SOFTWARE.
  */
 #include <QApplication>
-#include <QFile>
 #include <QIcon>
-#include <QPalette>
-#include <QStyleFactory>
+#include <cstdio>
 
+#include "../global.h"
 #include "guimainwindow.h"
+#include "viewersettings.h"
 
+#ifdef USE_YARA
+#include "xyara.h"
+#endif
+#ifdef USE_XSIMD
+#include "xsimd.h"
+#endif
 #ifdef XBV_SMOKE_TEST
 #include "smoke/xbvsmoke.h"
 #endif
 
-static void applyDefaultTheme()
-{
-    QPalette palette;
-
-    palette.setColor(QPalette::Window, QColor("#f4f7fb"));
-    palette.setColor(QPalette::WindowText, QColor("#1f2937"));
-    palette.setColor(QPalette::Base, QColor("#ffffff"));
-    palette.setColor(QPalette::AlternateBase, QColor("#f8fafc"));
-    palette.setColor(QPalette::ToolTipBase, QColor("#172033"));
-    palette.setColor(QPalette::ToolTipText, QColor("#ffffff"));
-    palette.setColor(QPalette::Text, QColor("#1f2937"));
-    palette.setColor(QPalette::Button, QColor("#ffffff"));
-    palette.setColor(QPalette::ButtonText, QColor("#1f2937"));
-    palette.setColor(QPalette::BrightText, QColor("#b42318"));
-    palette.setColor(QPalette::Link, QColor("#245fca"));
-    palette.setColor(QPalette::LinkVisited, QColor("#6941c6"));
-    palette.setColor(QPalette::Highlight, QColor("#2f6feb"));
-    palette.setColor(QPalette::HighlightedText, QColor("#ffffff"));
-    palette.setColor(QPalette::Light, QColor("#ffffff"));
-    palette.setColor(QPalette::Midlight, QColor("#edf1f7"));
-    palette.setColor(QPalette::Mid, QColor("#cbd5e1"));
-    palette.setColor(QPalette::Dark, QColor("#64748b"));
-    palette.setColor(QPalette::Shadow, QColor("#0f172a"));
-#if QT_VERSION >= QT_VERSION_CHECK(5, 12, 0)
-    palette.setColor(QPalette::PlaceholderText, QColor("#718096"));
+namespace {
+// These libraries have process-wide state. They must outlive the window and
+// all its child widgets, including when the smoke driver returns early.
+class ViewerRuntime {
+    Q_DISABLE_COPY(ViewerRuntime)
+public:
+    ViewerRuntime()
+    {
+#ifdef USE_XSIMD
+        xsimd_init();
 #endif
-
-    qApp->setPalette(palette);
-
-    QFile styleSheetFile(QStringLiteral(":/styles/modern.qss"));
-
-    if (styleSheetFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        qApp->setStyleSheet(QString::fromUtf8(styleSheetFile.readAll()));
+#ifdef USE_YARA
+        XYara::initialize();
+#endif
     }
+
+    ~ViewerRuntime()
+    {
+#ifdef USE_YARA
+        XYara::finalize();
+#endif
+#ifdef USE_XSIMD
+        xsimd_cleanup();
+#endif
+    }
+};
+
+bool printCommandLineInfo(int argc, char *argv[])
+{
+    for (int i = 1; i < argc; i++) {
+        const QLatin1String sArgument(argv[i]);
+
+        if ((sArgument == "--version") || (sArgument == "-v")) {
+            QString sInfo = QString("%1 v%2").arg(X_APPLICATIONDISPLAYNAME, X_APPLICATIONVERSION);
+            printf("%s\n", sInfo.toUtf8().data());
+
+            return true;
+        }
+
+        if ((sArgument == "--help") || (sArgument == "-h")) {
+            printf("Usage: %s [options] [file]\n", X_APPLICATIONDISPLAYNAME);
+            printf("Options:\n");
+            printf("  -h, --help     Show this help and exit\n");
+            printf("  -v, --version  Show version information and exit\n");
+
+            return true;
+        }
+    }
+
+    return false;
 }
+}  // namespace
 
 int main(int argc, char *argv[])
 {
@@ -79,29 +102,9 @@ int main(int argc, char *argv[])
     QCoreApplication::setLibraryPaths(QStringList(QString(argv[0]).remove("MacOS/XBinaryViewer") + "PlugIns"));
 #endif
 #endif
-    QCoreApplication::setOrganizationName(X_ORGANIZATIONNAME);
-    QCoreApplication::setOrganizationDomain(X_ORGANIZATIONDOMAIN);
-    QCoreApplication::setApplicationName(X_APPLICATIONNAME);
-    QCoreApplication::setApplicationVersion(X_APPLICATIONVERSION);
-
-    for (int i = 1; i < argc; i++) {
-        QString sArgument = QString(argv[i]);
-
-        if ((sArgument == "--version") || (sArgument == "-v")) {
-            QString sInfo = QString("%1 v%2").arg(X_APPLICATIONDISPLAYNAME, X_APPLICATIONVERSION);
-            printf("%s\n", sInfo.toUtf8().data());
-
-            return 0;
-        }
-
-        if ((sArgument == "--help") || (sArgument == "-h")) {
-            printf("Usage: %s [options] [file]\n", X_APPLICATIONDISPLAYNAME);
-            printf("Options:\n");
-            printf("  -h, --help     Show this help and exit\n");
-            printf("  -v, --version  Show version information and exit\n");
-
-            return 0;
-        }
+    configureApplicationIdentity();
+    if (printCommandLineInfo(argc, argv)) {
+        return 0;
     }
 
 #ifndef QT_DEBUG
@@ -120,27 +123,8 @@ int main(int argc, char *argv[])
     QApplication a(argc, argv);
     a.setWindowIcon(QIcon(QStringLiteral(":/images/app-icon.png")));
 
-    XOptions xOptions;
-
-    xOptions.setName(X_OPTIONSFILE);
-
-    xOptions.addID(XOptions::ID_VIEW_LANG, "System");
-    xOptions.addID(XOptions::ID_VIEW_QSS);
-    xOptions.addID(XOptions::ID_VIEW_STYLE, "Fusion");
-
-    xOptions.load();
-
-    XOptions::adjustApplicationView(X_APPLICATIONNAME, &xOptions);
-
-    // Keep explicit user themes untouched. The bundled default provides a
-    // polished, complete baseline even in a portable/debug build where the
-    // optional external QSS database is not installed, or when the theme named
-    // in the options cannot be loaded (adjustApplicationView then leaves the
-    // application style sheet empty).
-    if (qApp->styleSheet().isEmpty()) {
-        applyDefaultTheme();
-    }
-
+    ViewerSettings::applyAppearance();
+    ViewerRuntime runtime;
     GuiMainWindow w;
     w.show();
 

@@ -23,6 +23,7 @@
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -33,6 +34,7 @@
 #include <QDir>
 #include <QDropEvent>
 #include <QDragEnterEvent>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -47,6 +49,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRadioButton>
@@ -55,11 +58,13 @@
 #include <QTabWidget>
 #include <QTableView>
 #include <QThread>
+#include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
 #include <QUrl>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 #ifdef _MSC_VER
 #include <crtdbg.h>
@@ -84,11 +89,9 @@
 XBVSmoke *XBVSmoke::s_pInstance = nullptr;
 
 namespace {
-// Last step text, kept as plain C storage so the crash handler can print it
-// without touching Qt. The report is written through one C stream shared by
+// The report is written through one C stream shared by
 // record() and the crash handlers: a second open of the file from inside the
 // handler is not reliable while a QFile holds it.
-char g_szLastStep[1024] = {0};
 FILE *g_pReportFile = nullptr;
 
 void reportWrite(const char *pLine)
@@ -102,6 +105,8 @@ void reportWrite(const char *pLine)
 }
 
 #ifdef Q_OS_WIN
+// Keep the last step in plain C storage so the crash handler can print it without touching Qt.
+char g_szLastStep[1024] = {0};
 DWORD g_nMainThreadId = 0;
 volatile LONG g_nCrashReported = 0;
 
@@ -327,7 +332,7 @@ XBVSmoke::XBVSmoke(GuiMainWindow *pMainWindow, const OPTIONS &options, QObject *
 {
     s_pInstance = this;
     m_sentinel.setInterval(120);
-    connect(&m_sentinel, SIGNAL(timeout()), this, SLOT(onSentinel()));
+    connect(&m_sentinel, &QTimer::timeout, this, &XBVSmoke::onSentinel);
     m_bOffscreen = (QGuiApplication::platformName() == QLatin1String("offscreen"));
     qApp->installEventFilter(this);
 }
@@ -430,9 +435,9 @@ void XBVSmoke::setStep(const QString &sStep)
 {
     m_sStep = sStep;
     m_nSteps++;
+#ifdef Q_OS_WIN
     QByteArray ba = sStep.toUtf8();
     strncpy_s(g_szLastStep, sizeof(g_szLastStep), ba.constData(), _TRUNCATE);
-#ifdef Q_OS_WIN
     InterlockedIncrement(&g_nStepSerial);
 #endif
 }
@@ -1416,10 +1421,10 @@ void XBVSmoke::triggerWithDialogWalk(QAction *pAction, const QString &sName)
     object.insert("action", sName);
     object.insert("ms", (double)timer.elapsed());
 
-    if (actionText(pAction->text()).contains("Copy File")) {
+    if (pAction->objectName() == QLatin1String("actionCopyPath")) {
         QString sClipboard = QApplication::clipboard()->text();
         object.insert("clipboard", sClipboard);
-        check(!sClipboard.isEmpty() && !m_sFileTag.isEmpty() ? QFileInfo(sClipboard).exists() : true, "Copy File Path put an existing path on the clipboard", sClipboard);
+        check(!sClipboard.isEmpty() && sClipboard == QDir::toNativeSeparators(m_pMainWindow->windowFilePath()), "clipboard contains the current file path", sClipboard);
     }
 
     record("menuaction", object);
@@ -1556,7 +1561,7 @@ void XBVSmoke::walkMenus(const QString &sContext)
                 continue;
             }
             QString sText = actionText(pAction->text());
-            if ((pAction->menuRole() == QAction::QuitRole) || sText.contains("Exit") || sText.contains("Close File")) {
+            if ((pAction->menuRole() == QAction::QuitRole) || pAction->objectName() == QLatin1String("actionClose")) {
                 continue;
             }
             if (pAction->menu()) {
@@ -1599,7 +1604,7 @@ bool XBVSmoke::openFile(const QString &sFileName, const QString &sHow)
     if (sHow == "drop") {
         dropFile(sFileName);
     } else {
-        QMetaObject::invokeMethod(m_pMainWindow, "processFile", Qt::DirectConnection, Q_ARG(QString, sFileName));
+        check(QMetaObject::invokeMethod(m_pMainWindow, "processFile", Qt::DirectConnection, Q_ARG(QString, sFileName)), "processFile slot is invokable");
     }
 
     settle(150, m_options.nStepTimeoutMs);
@@ -1638,25 +1643,32 @@ bool XBVSmoke::openFile(const QString &sFileName, const QString &sHow)
     check(bOpened, "file opened into the viewer page", sFileName);
 
     if (bOpened) {
-        QString sBase = QFileInfo(sFileName).fileName();
-        check(m_pMainWindow->windowTitle().contains(sBase), "window title names the open file", m_pMainWindow->windowTitle());
+        const QString sPath = m_pMainWindow->windowFilePath();
+        const QString sNativePath = QDir::toNativeSeparators(sPath);
+        check(!sPath.isEmpty() && QFileInfo(sPath) == QFileInfo(sFileName), "window path identifies the open file", sPath);
+        check(!sNativePath.isEmpty() && m_pMainWindow->windowTitle().contains(sNativePath), "window title names the open file", m_pMainWindow->windowTitle());
+        // The visible label may be elided, but its tooltip must keep the entire path.
+        check(pLabelFile && pLabelFile->toolTip() == sNativePath, "file tooltip shows the full path", sNativePath);
         check(pLabelType && !pLabelType->text().isEmpty(), "status bar shows the detected type");
         check(pLabelSize && !pLabelSize->text().isEmpty(), "status bar shows the file size");
+        QAction *pClose = m_pMainWindow->findChild<QAction *>("actionClose");
+        QAction *pCopyPath = m_pMainWindow->findChild<QAction *>("actionCopyPath");
+        check(pClose && pClose->isEnabled(), "Close File is enabled for the open file");
+        check(pCopyPath && pCopyPath->isEnabled(), "Copy File Path is enabled for the open file");
 
-        // Recent files menu must now list this file.
+        // XOptions stores the absolute path on each recent-file action, independent of the menu language.
+        const QString sAbsolutePath = QFileInfo(sPath).absoluteFilePath();
         bool bInRecent = false;
-        QList<QMenu *> listMenus = m_pMainWindow->findChildren<QMenu *>();
-        for (qint32 i = 0; i < listMenus.count(); i++) {
-            if (actionText(listMenus.at(i)->title()).contains("Recent")) {
-                QList<QAction *> listActions = listMenus.at(i)->actions();
-                for (qint32 j = 0; j < listActions.count(); j++) {
-                    if (listActions.at(j)->text().contains(sBase)) {
-                        bInRecent = true;
-                    }
+        for (QMenu *pMenu : m_pMainWindow->findChildren<QMenu *>()) {
+            for (QAction *pAction : pMenu->actions()) {
+                if (pAction->data().toString() == sAbsolutePath) {
+                    bInRecent = true;
+                    break;
                 }
             }
+            if (bInRecent) break;
         }
-        check(bInRecent, "recent files menu lists the opened file", sBase);
+        check(bInRecent, "recent files menu lists the opened file", sAbsolutePath);
     }
 
     return bOpened;
@@ -1682,9 +1694,18 @@ void XBVSmoke::fileLockCheck(const QString &sFileName, const QString &sWhen)
 void XBVSmoke::closeFile()
 {
     setStep("close file");
-    QMetaObject::invokeMethod(m_pMainWindow, "closeCurrentFile", Qt::DirectConnection);
+    check(QMetaObject::invokeMethod(m_pMainWindow, "closeCurrentFile", Qt::DirectConnection), "closeCurrentFile slot is invokable");
     settle(80, 10000);
     check(mainPageIndex() == 0, "welcome page shown after close");
+    check(m_pMainWindow->windowFilePath().isEmpty(), "window file path cleared after close");
+    QAction *pClose = m_pMainWindow->findChild<QAction *>("actionClose");
+    QAction *pCopyPath = m_pMainWindow->findChild<QAction *>("actionCopyPath");
+    check(pClose && !pClose->isEnabled(), "Close File is disabled after close");
+    check(pCopyPath && !pCopyPath->isEnabled(), "Copy File Path is disabled after close");
+    for (const QString &sName : {QStringLiteral("statusType"), QStringLiteral("statusSize"), QStringLiteral("statusSelection")}) {
+        QLabel *pLabel = m_pMainWindow->findChild<QLabel *>(sName);
+        check(pLabel && pLabel->text().isEmpty(), "status label cleared after close", sName);
+    }
 }
 
 void XBVSmoke::dropFile(const QString &sFileName)
@@ -1868,11 +1889,17 @@ void XBVSmoke::walkTree(const QString &sFileTag)
         QString sContext = sFileTag + " node:" + sPath;
         panelChecks(pPanel, sContext);
 
-        // Status-bar size for TABLE nodes must be rows * record size
-        if ((xfHeader.xfType == XBinary::XFTYPE_TABLE) && pLabelSelection && (xfHeader.nSize > 0) && (xfHeader.listRowLocations.count() > 1)) {
-            QString sExpected = QString("0x%1").arg(QString::number((qulonglong)(xfHeader.nSize * xfHeader.listRowLocations.count()), 16));
-            check(pLabelSelection->text().contains(sExpected), "status bar size of a TABLE node counts all rows",
-                  QString("%1 expected size %2").arg(pLabelSelection->text(), sExpected));
+        if (xfHeader.xfType == XBinary::XFTYPE_COMMAND) {
+            check(pLabelSelection && pLabelSelection->text().isEmpty(), "command nodes clear the selected offset", sPath);
+        }
+
+        // Report the row size alone when the whole table would overflow qint64.
+        const qint64 nRows = xfHeader.listRowLocations.count();
+        if (xfHeader.xfType == XBinary::XFTYPE_TABLE && xfHeader.nSize > 0 && nRows > 1) {
+            const qint64 nSize = xfHeader.nSize <= std::numeric_limits<qint64>::max() / nRows ? xfHeader.nSize * nRows : xfHeader.nSize;
+            const QString sExpected = QString("0x%1").arg(QString::number(nSize, 16));
+            check(pLabelSelection && pLabelSelection->text().endsWith(sExpected), "status bar shows the table size",
+                  QString("%1 expected size %2").arg(sPath, sExpected));
         }
 
         bool bFirstOfClass = !setPanelClassesDone.contains(sPanelClass);
@@ -1911,6 +1938,9 @@ void XBVSmoke::runFile(qint32 nIndex, const QString &sFileName)
         return;
     }
 
+    const QString sWelcomeTitle = m_pMainWindow->windowTitle();
+    QLabel *pFileLabel = m_pMainWindow->findChild<QLabel *>("statusFile");
+    const QString sWelcomeToolTip = pFileLabel ? pFileLabel->toolTip() : QString();
     bool bOpened = openFile(sFileName, ((nIndex == 0) && m_options.bDrop) ? "drop" : "processFile");
 
     if (bOpened) {
@@ -1928,7 +1958,9 @@ void XBVSmoke::runFile(qint32 nIndex, const QString &sFileName)
     closeFile();
     if (bOpened) {
         fileLockCheck(sFileName, "after close");
-        check(!m_pMainWindow->windowTitle().contains(QFileInfo(sFileName).fileName()), "window title drops the file name after close", m_pMainWindow->windowTitle());
+        check(m_pMainWindow->windowTitle() == sWelcomeTitle, "window title restored after close", m_pMainWindow->windowTitle());
+        pFileLabel = m_pMainWindow->findChild<QLabel *>("statusFile");
+        check(pFileLabel && !sWelcomeToolTip.isEmpty() && pFileLabel->toolTip() == sWelcomeToolTip, "file tooltip restored after close");
     }
     m_sFileTag.clear();
 }
